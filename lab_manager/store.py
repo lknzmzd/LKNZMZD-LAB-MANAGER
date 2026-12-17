@@ -1,0 +1,135 @@
+"""Persistent inventory with atomic stock movements."""
+import sqlite3
+from contextlib import contextmanager
+from pathlib import Path
+from uuid import uuid4
+
+MAX_STOCK = 1_000_000_000
+
+class NotFound(Exception):
+    pass
+
+class InvalidStock(Exception):
+    pass
+
+class Store:
+    def __init__(self, path):
+        self.path = Path(path)
+
+    @contextmanager
+    def connection(self):
+        conn = sqlite3.connect(self.path, timeout=10)
+        conn.row_factory = sqlite3.Row
+        try:
+            conn.execute("PRAGMA foreign_keys = ON")
+            with conn:
+                yield conn
+        finally:
+            conn.close()
+
+    def initialize(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self.connection() as conn:
+            conn.executescript("""
+                CREATE TABLE IF NOT EXISTS components (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    category TEXT NOT NULL,
+                    manufacturer TEXT NOT NULL DEFAULT '',
+                    part_number TEXT NOT NULL DEFAULT '',
+                    location TEXT NOT NULL DEFAULT '',
+                    notes TEXT NOT NULL DEFAULT '',
+                    quantity INTEGER NOT NULL DEFAULT 0
+                        CHECK(quantity BETWEEN 0 AND 1000000000),
+                    created_at TEXT NOT NULL DEFAULT
+                        (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+                    updated_at TEXT NOT NULL DEFAULT
+                        (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+                );
+                CREATE TABLE IF NOT EXISTS adjustments (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    component_id TEXT NOT NULL REFERENCES components(id),
+                    delta INTEGER NOT NULL CHECK(delta != 0),
+                    reason TEXT NOT NULL,
+                    resulting_quantity INTEGER NOT NULL CHECK(resulting_quantity >= 0),
+                    created_at TEXT NOT NULL DEFAULT
+                        (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+                );
+                CREATE INDEX IF NOT EXISTS idx_adjustments_component
+                    ON adjustments(component_id, id);
+            """)
+
+    @staticmethod
+    def _get(conn, component_id):
+        row = conn.execute("SELECT * FROM components WHERE id = ?", (component_id,)).fetchone()
+        if row is None:
+            raise NotFound(component_id)
+        return dict(row)
+
+    def get(self, component_id):
+        with self.connection() as conn:
+            return self._get(conn, component_id)
+
+    def create(self, data):
+        component_id = str(uuid4())
+        with self.connection() as conn:
+            conn.execute(
+                """INSERT INTO components
+                (id,name,category,manufacturer,part_number,location,notes)
+                VALUES (?,?,?,?,?,?,?)""",
+                (component_id, *(data[k] for k in
+                    ("name","category","manufacturer","part_number","location","notes"))),
+            )
+            return self._get(conn, component_id)
+
+    def list(self, q="", category="", limit=50, offset=0):
+        with self.connection() as conn:
+            return [dict(row) for row in conn.execute(
+                """SELECT * FROM components
+                WHERE (? = '' OR instr(lower(name || ' ' || manufacturer || ' ' ||
+                    part_number || ' ' || location), lower(?)) > 0)
+                AND (? = '' OR lower(category) = lower(?))
+                ORDER BY name COLLATE NOCASE, id LIMIT ? OFFSET ?""",
+                (q, q, category, category, limit, offset))]
+
+    def patch(self, component_id, data):
+        allowed = {"name","category","manufacturer","part_number","location","notes"}
+        if not data.keys() <= allowed:
+            raise ValueError("Invalid field")
+        with self.connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            self._get(conn, component_id)
+            if data:
+                setters = ",".join(f"{key} = ?" for key in data)
+                conn.execute(
+                    f"UPDATE components SET {setters}, "
+                    "updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?",
+                    (*data.values(), component_id),
+                )
+            return self._get(conn, component_id)
+
+    def adjust(self, component_id, delta, reason):
+        with self.connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            component = self._get(conn, component_id)
+            quantity = component["quantity"] + delta
+            if not 0 <= quantity <= MAX_STOCK:
+                raise InvalidStock()
+            conn.execute(
+                """UPDATE components SET quantity = ?,
+                updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?""",
+                (quantity, component_id),
+            )
+            cursor = conn.execute(
+                """INSERT INTO adjustments (component_id,delta,reason,resulting_quantity)
+                VALUES (?,?,?,?)""", (component_id, delta, reason, quantity),
+            )
+            return dict(conn.execute("SELECT * FROM adjustments WHERE id = ?",
+                                     (cursor.lastrowid,)).fetchone())
+
+    def history(self, component_id, limit=50, offset=0):
+        with self.connection() as conn:
+            self._get(conn, component_id)
+            return [dict(row) for row in conn.execute(
+                """SELECT * FROM adjustments WHERE component_id = ?
+                ORDER BY id DESC LIMIT ? OFFSET ?""", (component_id, limit, offset))]
