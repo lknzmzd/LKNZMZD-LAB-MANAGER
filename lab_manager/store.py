@@ -82,15 +82,37 @@ class Store:
             )
             return self._get(conn, component_id)
 
-    def list(self, q="", category="", limit=50, offset=0):
+    def list(self, q="", category="", limit=50, offset=0, location=""):
         with self.connection() as conn:
             return [dict(row) for row in conn.execute(
                 """SELECT * FROM components
                 WHERE (? = '' OR instr(lower(name || ' ' || manufacturer || ' ' ||
                     part_number || ' ' || location), lower(?)) > 0)
                 AND (? = '' OR lower(category) = lower(?))
+                AND (? = '' OR lower(location) = lower(?))
                 ORDER BY name COLLATE NOCASE, id LIMIT ? OFFSET ?""",
-                (q, q, category, category, limit, offset))]
+                (q, q, category, category, location, location, limit, offset))]
+
+    def summary(self):
+        with self.connection() as conn:
+            conn.execute("BEGIN")
+            totals = dict(conn.execute("""
+                SELECT COUNT(*) AS component_count,
+                    COALESCE(SUM(quantity), 0) AS total_units,
+                    COALESCE(SUM(CASE WHEN quantity = 0 THEN 1 ELSE 0 END), 0) AS out_of_stock
+                FROM components
+            """).fetchone())
+            totals["categories"] = [dict(row) for row in conn.execute("""
+                SELECT MIN(category) AS name, COUNT(*) AS component_count,
+                    SUM(quantity) AS total_units
+                FROM components GROUP BY lower(category) ORDER BY lower(category)
+            """)]
+            totals["locations"] = [dict(row) for row in conn.execute("""
+                SELECT MIN(location) AS name, COUNT(*) AS component_count,
+                    SUM(quantity) AS total_units
+                FROM components GROUP BY lower(location) ORDER BY lower(location)
+            """)]
+            return totals
 
     def patch(self, component_id, data):
         allowed = {"name","category","manufacturer","part_number","location","notes"}

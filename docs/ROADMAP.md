@@ -1,7 +1,7 @@
 # Roadmap
 
-- 0.1.0: local inventory API, persistence, stock ledger, validation, tests.
-- 0.2.0: React/TypeScript dashboard, inventory table, search, stock movement forms.
+- 0.1.0 (implemented): local inventory API, persistence, stock ledger, validation, tests.
+- 0.2.0 (implemented): React/TypeScript dashboard, inventory table, search, stock movement forms.
 - 0.3.0: structured storage locations, catalog metadata, backups and import/export.
 - 0.4.0: image identification candidates with confidence and human verification.
 - 0.5.0: provenance-linked datasheets and verified pinouts.

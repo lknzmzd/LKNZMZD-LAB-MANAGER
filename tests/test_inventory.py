@@ -7,7 +7,7 @@ BASE = "/api/v1/components"
 
 @pytest.fixture
 def client(tmp_path):
-    with TestClient(create_app(tmp_path / "test.sqlite3")) as c:
+    with TestClient(create_app(tmp_path / "test.sqlite3"), base_url="http://localhost") as c:
         yield c
 
 def new(client, **extra):
@@ -16,7 +16,7 @@ def new(client, **extra):
     return r.json()
 
 def test_health(client):
-    assert client.get("/health").json() == {"status": "ok", "version": "0.1.0"}
+    assert client.get("/health").json() == {"status": "ok", "version": "0.2.0"}
 
 def test_create_edit_search(client):
     c = new(client, location="Drawer A")
@@ -63,10 +63,10 @@ def test_missing(client):
 
 def test_persistence(tmp_path):
     db = tmp_path / "persistent.sqlite3"
-    with TestClient(create_app(db)) as c:
+    with TestClient(create_app(db), base_url="http://localhost") as c:
         path = BASE + "/" + new(c)["id"]
         c.post(path + "/adjustments", json={"delta": 7, "reason": "Count"})
-    with TestClient(create_app(db)) as c:
+    with TestClient(create_app(db), base_url="http://localhost") as c:
         assert c.get(path).json()["quantity"] == 7
         assert len(c.get(path + "/adjustments").json()) == 1
 
@@ -89,3 +89,51 @@ def test_max_stock(client):
     assert client.post(a, json={"delta": 1000000000, "reason": "Count"}).status_code == 201
     assert client.post(a, json={"delta": 1, "reason": "Overflow"}).status_code == 409
     assert client.get(path).json()["quantity"] == 1000000000
+
+
+def test_summary_empty(client):
+    assert client.get("/api/v1/summary").json() == {
+        "component_count": 0, "total_units": 0, "out_of_stock": 0,
+        "categories": [], "locations": [],
+    }
+
+def test_summary_and_location_filter(client):
+    first = new(client, location="Drawer A")
+    second = new(client, category="board", location="drawer a")
+    new(client, category="Motor")
+    client.post(BASE + "/" + first["id"] + "/adjustments",
+                json={"delta": 4, "reason": "Count"})
+    summary = client.get("/api/v1/summary").json()
+    assert summary["component_count"] == 3
+    assert summary["total_units"] == 4
+    assert summary["out_of_stock"] == 2
+    assert summary["categories"] == [
+        {"name": "Board", "component_count": 2, "total_units": 4},
+        {"name": "Motor", "component_count": 1, "total_units": 0},
+    ]
+    assert summary["locations"] == [
+        {"name": "", "component_count": 1, "total_units": 0},
+        {"name": "Drawer A", "component_count": 2, "total_units": 4},
+    ]
+    assert {c["id"] for c in client.get(BASE, params={"location": "DRAWER A"}).json()} == {first["id"], second["id"]}
+    assert client.get(BASE, params={"location": "missing"}).json() == []
+
+def test_untrusted_host(client):
+    assert client.get("/health", headers={"Host": "malicious.example"}).status_code == 400
+
+def test_dashboard_mount(tmp_path):
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    (dist / "index.html").write_text("<html>Dashboard</html>", encoding="utf-8")
+    (dist / "test.js").write_text("console.log('test')", encoding="utf-8")
+    with TestClient(create_app(tmp_path / "db.sqlite3", frontend_dir=dist), base_url="http://localhost") as c:
+        assert "Dashboard" in c.get("/").text
+        assert c.get("/test.js").status_code == 200
+        assert c.get("/health").json()["status"] == "ok"
+
+def test_no_build_redirect(tmp_path):
+    with TestClient(create_app(tmp_path / "db.sqlite3", frontend_dir=tmp_path / "missing"),
+                    base_url="http://localhost") as c:
+        r = c.get("/", follow_redirects=False)
+        assert r.status_code == 307
+        assert r.headers["location"] == "/docs"

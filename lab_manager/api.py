@@ -1,9 +1,12 @@
-"""Local-only HTTP API. No authentication is implemented in v0.1."""
+"""Local-only HTTP API. No authentication is implemented in v0.2."""
 import os
+from pathlib import Path
 from contextlib import asynccontextmanager
 from typing import Annotated
 from fastapi import FastAPI, Query, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 from pydantic import BaseModel, ConfigDict, StringConstraints, Field, model_validator
 
 from . import __version__
@@ -60,7 +63,19 @@ class AdjustmentRecord(Adjustment):
     resulting_quantity: int
     created_at: str
 
-def create_app(db_path=None):
+class InventoryGroup(BaseModel):
+    name: str
+    component_count: int
+    total_units: int
+
+class InventorySummary(BaseModel):
+    component_count: int
+    total_units: int
+    out_of_stock: int
+    categories: list[InventoryGroup]
+    locations: list[InventoryGroup]
+
+def create_app(db_path=None, frontend_dir=None):
     store = Store(db_path or os.environ.get("LAB_DB_PATH", "data/lab.sqlite3"))
 
     @asynccontextmanager
@@ -69,6 +84,8 @@ def create_app(db_path=None):
         yield
 
     app = FastAPI(title="LKNZMZD Lab Manager", version=__version__, lifespan=lifespan)
+
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
 
     @app.exception_handler(NotFound)
     async def missing(request: Request, exc: NotFound):
@@ -84,6 +101,10 @@ def create_app(db_path=None):
             conn.execute("SELECT 1 FROM components LIMIT 1").fetchone()
         return {"status": "ok", "version": __version__}
 
+    @app.get("/api/v1/summary", response_model=InventorySummary)
+    def summary():
+        return store.summary()
+
     prefix = "/api/v1/components"
 
     @app.post(prefix, response_model=Component, status_code=201)
@@ -92,8 +113,9 @@ def create_app(db_path=None):
 
     @app.get(prefix, response_model=list[Component])
     def search(q: str = Query("", max_length=120), category: str = Query("", max_length=120),
-               limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0)):
-        return store.list(q.strip(), category.strip(), limit, offset)
+               limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0),
+               location: str = Query("", max_length=120)):
+        return store.list(q.strip(), category.strip(), limit, offset, location.strip())
 
     @app.get(prefix + "/{component_id}", response_model=Component)
     def get(component_id: str):
@@ -111,6 +133,14 @@ def create_app(db_path=None):
     def history(component_id: str, limit: int = Query(50, ge=1, le=200),
                 offset: int = Query(0, ge=0)):
         return store.history(component_id, limit, offset)
+
+    dist = Path(frontend_dir) if frontend_dir is not None else Path(__file__).resolve().parents[1] / "frontend" / "dist"
+    if (dist / "index.html").is_file():
+        app.mount("/", StaticFiles(directory=dist, html=True), name="dashboard")
+    else:
+        @app.get("/", include_in_schema=False)
+        def docs_redirect():
+            return RedirectResponse("/docs")
 
     return app
 
