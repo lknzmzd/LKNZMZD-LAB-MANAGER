@@ -2,7 +2,7 @@
 
 - 0.1.0 (implemented): local inventory API, persistence, stock ledger, validation, tests.
 - 0.2.0 (implemented): React/TypeScript dashboard, inventory table, search, stock movement forms.
-- 0.3.0: structured storage locations, catalog metadata, backups and import/export.
+- 0.3.0 (implemented): path-based storage hierarchy, catalog specifications, PDF attachment, QR labels, low-stock thresholds, atomic CSV exchange and SQLite backup/recovery.
 - 0.4.0: image identification candidates with confidence and human verification.
 - 0.5.0: provenance-linked datasheets and verified pinouts.
 - 0.6.0: electrical compatibility checks; unknown specifications fail closed.

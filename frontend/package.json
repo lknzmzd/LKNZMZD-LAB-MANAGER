@@ -1,7 +1,7 @@
 {
   "name": "lknzmzd-lab-dashboard",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.3.0",
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1",
@@ -9,10 +9,12 @@
     "test": "node --experimental-strip-types --test src/model.test.ts"
   },
   "dependencies": {
+    "qrcode": "1.5.4",
     "react": "19.1.1",
     "react-dom": "19.1.1"
   },
   "devDependencies": {
+    "@types/qrcode": "1.5.5",
     "@types/react": "19.1.12",
     "@types/react-dom": "19.1.9",
     "typescript": "5.9.2",

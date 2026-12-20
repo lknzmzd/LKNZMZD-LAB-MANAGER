@@ -16,7 +16,7 @@ def new(client, **extra):
     return r.json()
 
 def test_health(client):
-    assert client.get("/health").json() == {"status": "ok", "version": "0.2.0"}
+    assert client.get("/health").json() == {"status": "ok", "version": "0.3.0"}
 
 def test_create_edit_search(client):
     c = new(client, location="Drawer A")
@@ -93,7 +93,7 @@ def test_max_stock(client):
 
 def test_summary_empty(client):
     assert client.get("/api/v1/summary").json() == {
-        "component_count": 0, "total_units": 0, "out_of_stock": 0,
+        "component_count": 0, "total_units": 0, "out_of_stock": 0, "low_stock": 0,
         "categories": [], "locations": [],
     }
 
